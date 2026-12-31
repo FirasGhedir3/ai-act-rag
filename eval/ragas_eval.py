@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -28,6 +29,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--variants", nargs="+", default=["A", "B", "C"])
     ap.add_argument("--limit", type=int, default=None, help="nb de questions par variante (test)")
+    ap.add_argument("--table", default="ragas_scores",
+                    help="table de résultats (une par juge, ex. ragas_scores_ollama) pour ne jamais mélanger deux juges")
     args = ap.parse_args()
 
     from ragas import EvaluationDataset, evaluate
@@ -39,16 +42,16 @@ def main() -> None:
     from src.rag import _llm
 
     judge = LangchainLLMWrapper(_llm())
-    run_config = RunConfig(max_workers=1, timeout=240, max_retries=10)
+    run_config = RunConfig(max_workers=1, timeout=int(os.getenv("RAGAS_TIMEOUT", "240")), max_retries=int(os.getenv("RAGAS_RETRIES", "10")))
 
     questions = {q["id"]: q for q in map(json.loads, QUESTIONS.read_text(encoding="utf-8").splitlines())}
     con = sqlite3.connect(DB)
-    con.execute("""CREATE TABLE IF NOT EXISTS ragas_scores (
+    con.execute(f"""CREATE TABLE IF NOT EXISTS {args.table} (
         variant TEXT, qid TEXT, faithfulness REAL, context_recall REAL, PRIMARY KEY (variant, qid))""")
 
     for v in args.variants:
         done = {r[0] for r in con.execute(
-            "SELECT qid FROM ragas_scores WHERE variant=? AND faithfulness IS NOT NULL "
+            f"SELECT qid FROM {args.table} WHERE variant=? AND faithfulness IS NOT NULL "
             "AND context_recall IS NOT NULL", (v,))}   # les scores vides seront retentés
         runs = pd.read_sql("SELECT * FROM runs WHERE variant=?", con, params=(v,))
         todo = [r for r in runs.itertuples() if questions[r.qid]["answerable"] and r.qid not in done]
@@ -67,10 +70,10 @@ def main() -> None:
             vals = [(_num(s.get("faithfulness")), _num(s.get("context_recall"))) for _, s in res.iterrows()]
             for r, (f, c) in zip(lot, vals):
                 old_f, old_c = con.execute(
-                    "SELECT faithfulness, context_recall FROM ragas_scores WHERE variant=? AND qid=?",
+                    f"SELECT faithfulness, context_recall FROM {args.table} WHERE variant=? AND qid=?",
                     (v, r.qid)).fetchone() or (None, None)
                 # on ne remplace jamais un score valide par un score vide
-                con.execute("INSERT OR REPLACE INTO ragas_scores VALUES (?,?,?,?)",
+                con.execute(f"INSERT OR REPLACE INTO {args.table} VALUES (?,?,?,?)",
                             (v, r.qid, f if f is not None else old_f, c if c is not None else old_c))
             con.commit()
             n_vides = sum(x is None for pair in vals for x in pair)
@@ -81,20 +84,20 @@ def main() -> None:
                       "  les scores déjà valides sont conservés, seuls les manquants seront retentés.")
                 break
 
-    scores, summary = summarize(con)
+    scores, summary = summarize(con, args.table)
     OUT.mkdir(parents=True, exist_ok=True)
-    scores.to_csv(OUT / "ragas_by_question.csv", index=False)
-    summary.to_csv(OUT / "ragas_summary.csv")
+    scores.to_csv(OUT / f"{args.table}_by_question.csv", index=False)
+    summary.to_csv(OUT / f"{args.table}_summary.csv")
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", None)
     print("\n=== RAGAS par variante ===\n", summary)
     con.close()
 
 
-def summarize(con):
+def summarize(con, table="ragas_scores"):
     """Moyennes RAGAS par variante. Un refus (« les extraits ne permettent pas de répondre »)
     n'a rien à vérifier : RAGAS le note 0 en fidélité. On le retire de la fidélité."""
-    scores = pd.read_sql("SELECT * FROM ragas_scores", con)
+    scores = pd.read_sql(f"SELECT * FROM {table}", con)
     try:
         ab = pd.read_sql("SELECT variant, qid, abstained FROM metrics_by_question", con)
         scores = scores.merge(ab, on=["variant", "qid"], how="left")
