@@ -6,3 +6,4 @@ __pycache__/
 *.sqlite
 .venv/
 .pytest_cache/
+eval/out/ragas_scores_ollama_*.csv
