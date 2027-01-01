@@ -3,7 +3,7 @@
 J'ai construit un chatbot qui répond aux questions sur le règlement (UE) 2024/1689 (AI Act) **en citant l'article source**,
 et dont la fiabilité est **mesurée** sur 40 questions annotées.
 J'y compare trois stratégies de recherche : **A** blocs de taille fixe · **B** un chunk par article · **C** B + reranker.
-
+![Démo de l'assistant](doc/demo.png)
 > Statut : projet en cours. Évaluation sans LLM terminée ; évaluation RAGAS en cours (quota gratuit limité) ;
 > interface Streamlit et démo à venir. Les 40 questions de test doivent encore être relues une à une dans le texte officiel.
 
