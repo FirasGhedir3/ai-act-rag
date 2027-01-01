@@ -3,9 +3,11 @@
 J'ai construit un chatbot qui répond aux questions sur le règlement (UE) 2024/1689 (AI Act) **en citant l'article source**,
 et dont la fiabilité est **mesurée** sur 40 questions annotées.
 J'y compare trois stratégies de recherche : **A** blocs de taille fixe · **B** un chunk par article · **C** B + reranker.
-![Démo de l'assistant](doc/demo.png)
-> Statut : projet en cours. Évaluation sans LLM terminée ; évaluation RAGAS en cours (quota gratuit limité) ;
-> interface Streamlit et démo à venir. Les 40 questions de test doivent encore être relues une à une dans le texte officiel.
+
+![Démo de l'assistant](docs/demo.png)
+
+> Statut : version fonctionnelle (recherche, génération avec citations, interface Streamlit, évaluation chiffrée).
+> La fidélité des réponses (RAGAS) n'a pas pu être mesurée de façon complète : voir « Limites ».
 
 ## Résultats
 
@@ -33,8 +35,8 @@ LLM de génération : `openai/gpt-oss-120b` (Groq, température 0) ; embeddings 
 
 - A a un hit@5 plus élevé en apparence, mais ses blocs ne correspondent pas à un article : A ne peut pas citer proprement « par construction ». Sa faible précision de citation reflète en partie ce choix de conception, pas seulement une faiblesse du modèle.
 - 36 questions donnent des intervalles larges : les petites différences ne sont pas interprétables.
-- Les résultats dépendent des articles de référence annotés à la main, en cours de relecture.
-- **RAGAS** (fidélité, rappel du contexte) : en cours. Les scores partiels disponibles ne sont pas comparables entre variantes et ne sont pas publiés ici. Les refus sont exclus du calcul de fidélité, car il n'y a alors rien à vérifier.
+- Les résultats dépendent des articles de référence annotés à la main (relus dans le texte officiel).
+- **Fidélité des réponses (RAGAS) : non publiée.** Le juge gratuit de Groq est limité à 200 000 tokens par jour, ce qui n'a permis d'obtenir que des scores partiels (toutes les variantes n'étaient pas couvertes), donc non comparables. Un juge local de 7 milliards de paramètres (Ollama) demandait environ 5 minutes par question et s'est montré plus indulgent que le gros modèle sur les 2 questions comparées. Je n'affiche donc aucun score RAGAS ; les résultats ci-dessus ne mesurent que la recherche, les citations et les refus.
 
 ## Comment ça marche
 
@@ -58,14 +60,14 @@ Les métriques sans LLM (`eval/metrics.py`) sont déterministes et reproductible
 - **refus à tort / à raison** : détection de la phrase de refus.
 
 Les écarts entre variantes sont testés par bootstrap apparié (`eval/stats.py`).
-RAGAS (`eval/ragas_eval.py`) ajoute fidélité et rappel du contexte avec un LLM juge ; il est plus bruité et dépend du quota de l'API.
+Le script RAGAS (`eval/ragas_eval.py`) ajoute fidélité et rappel du contexte avec un LLM juge, mais il est bruité et dépend du quota de l'API : ses résultats ne sont pas utilisés ici (voir « Limites »). Il enregistre les scores dans une table par juge (`--table`) pour ne pas mélanger deux juges.
 
 ## Choix de conception et limites
 
 - **Considérants exclus de l'index par défaut** : au premier test, « Considérant 1 » était renvoyé à la place de « Article 1 ». Réactivables avec `INCLUDE_RECITALS=1`.
 - **Taille maximale des chunks (1 400 caractères)** : fixée après avoir constaté que des articles longs (par ex. l'article 2) étaient tronqués par la fenêtre de 512 tokens du modèle d'embeddings. J'ai choisi ce réglage en regardant quelques questions de test ; il peut donc être légèrement favorable à ce jeu.
 - **Écarts de vocabulaire** : certaines questions en langage courant (par ex. « chatbot ») retrouvent mal l'article juridique correspondant (article 50). Piste d'amélioration : recherche hybride BM25 + embeddings, ou reformulation de la question.
-- **Jeu de test petit (40 questions)**, rédigé et annoté par moi ; relecture dans le texte officiel en cours.
+- **Jeu de test petit (40 questions)**, rédigé et annoté par moi, relu dans le texte officiel.
 - Le projet utilise uniquement des outils gratuits (Groq gratuit, modèles locaux), ce qui limite le volume d'évaluation RAGAS.
 - Le système fournit une aide à la recherche dans le texte, **pas un avis juridique**.
 
@@ -97,15 +99,22 @@ python -m eval.ragas_eval --variants C B A    # RAGAS (reprenable ; s'arrête qu
 
 Résultats : `eval/results.sqlite` et `eval/out/*.csv` (importables dans Power BI).
 
-## Reste à faire
+Interface :
+
+```bash
+streamlit run app.py     # affiche la réponse, les articles cités et le texte retrouvé
+```
+La variante C est utilisée par défaut. Un modèle local léger (Ollama, 7 milliards de paramètres) est trop lent pour une démo confortable : j'ai utilisé Groq pour la capture.
+
+## Pistes d'amélioration
 
 - [x] Extraction validée sur le texte officiel (180 considérants / 113 articles / 13 annexes)
-- [x] Trois stratégies (A/B/C), 40 questions, métriques et intervalles de confiance
-- [ ] Relecture des 40 questions dans le texte officiel
-- [ ] RAGAS complet pour les trois variantes avec un même LLM juge
-- [ ] Interface Streamlit avec articles cités cliquables
-- [ ] Tableau de bord Power BI
-- [ ] Démo et déploiement
+- [x] Trois stratégies (A/B/C), 40 questions relues dans le texte officiel, métriques et intervalles de confiance
+- [x] Interface Streamlit avec articles cités
+- [ ] Mesure de la fidélité des réponses (évaluation manuelle sur un échantillon, ou juge plus fiable)
+- [ ] Recherche hybride (mots-clés + embeddings) pour les questions en langage courant (« chatbot » → article 50)
+- [ ] Jeu de test élargi, avec questions tenues à l'écart pour éviter le surajustement
+- [ ] Tableau de bord Power BI, déploiement en ligne
 
 ## Outils
 
